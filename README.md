@@ -8,11 +8,11 @@
 [![Platform](https://img.shields.io/badge/Windows-primary-5acbf6?style=flat-square&logo=windows&labelColor=121a25)](#quick-start)
 [![CI](https://github.com/DanielP33/EasyNVidiaTT/actions/workflows/rust-studio.yml/badge.svg?branch=main)](https://github.com/DanielP33/EasyNVidiaTT/actions/workflows/rust-studio.yml)
 
-> Development preview. The app is the workflow layer, not a replacement for NVIDIA's encoder. Real GPU compression must be validated on the installed exporter version.
+> **Development preview.** Native Rust workflow powered by NVIDIA Texture Tools Exporter. Windows/Linux CI validates the application and packaged CLI; GPU compatibility and compression quality depend on the installed exporter and require hardware testing.
 
 <p align="center"><img src="assets/studio-demo.png" alt="Texture Studio with a five-texture synthetic DDS queue and decoded brick preview" width="100%"></p>
 
-*Actual app UI rendered using its native egui painter with generated DDS files. No simulated encoder results.*
+*Native egui interface with a generated DDS demo queue and decoded texture preview.*
 
 ## What makes it different
 
@@ -53,7 +53,7 @@ Remove `--dry-run` only when ready to create outputs; the CLI uses the original 
 | Normal / bump | **BC5** | `stone_normal.dds` |
 | Default color | **BC7** | `stone_color.dds` |
 
-These are the original, broad filename substring rules, not semantic image analysis. Review the choices, especially packed maps or alpha channels. The app does not recurse into subfolders. Output stats describe on-disk file sizes, not GPU memory or objective visual quality.
+Format suggestions use editable filename-based rules. Packed maps and alpha-channel textures can be adjusted individually. The app does not recurse into subfolders. Output stats describe on-disk file sizes, not GPU memory or objective visual quality.
 
 ## Architecture
 
