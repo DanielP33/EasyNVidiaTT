@@ -10,6 +10,10 @@
 
 > Development preview. The app is the workflow layer, not a replacement for NVIDIA's encoder. Real GPU compression must be validated on the installed exporter version.
 
+<p align="center"><img src="assets/studio-demo.png" alt="Texture Studio with a five-texture synthetic DDS queue and decoded brick preview" width="100%"></p>
+
+*Actual app UI rendered using its native egui painter with generated DDS files. No simulated encoder results.*
+
 ## What makes it different
 
 | Studio | What it does |

@@ -478,13 +478,7 @@ impl Studio {
                         .inner_margin(7)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                if ui
-                                    .selectable_label(
-                                        selected,
-                                        RichText::new(if selected { "●" } else { "○" }).color(MINT),
-                                    )
-                                    .clicked()
-                                {
+                                if ui.radio(selected, "").clicked() {
                                     sel = Some(i);
                                 }
                                 ui.vertical(|ui| {
@@ -589,7 +583,24 @@ impl Studio {
             .frame(egui::Frame::new().fill(PANEL).inner_margin(14))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(txt("◈", MINT).size(34.));
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(44.), egui::Sense::hover());
+                    let c = r.center();
+                    let p = |x: f32, y: f32| c + egui::vec2(x, y);
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        vec![p(-17., -6.), p(0., -16.), p(17., -6.), p(0., 4.)],
+                        MINT,
+                        Stroke::NONE,
+                    ));
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        vec![p(-17., -3.), p(0., 7.), p(0., 18.), p(-17., 8.)],
+                        Color32::from_rgb(59, 109, 48),
+                        Stroke::NONE,
+                    ));
+                    ui.painter().add(egui::Shape::convex_polygon(
+                        vec![p(0., 7.), p(17., -3.), p(17., 8.), p(0., 18.)],
+                        Color32::from_rgb(109, 186, 44),
+                        Stroke::NONE,
+                    ));
                     ui.vertical(|ui| {
                         ui.label(RichText::new("TEXTURE / STUDIO").size(23.).strong());
                         ui.label(
@@ -624,7 +635,7 @@ impl Studio {
             .frame(egui::Frame::new().fill(PANEL).inner_margin(10))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(txt("●", MINT));
+                    ui.label(txt("STATUS", MINT).monospace().strong().size(10.));
                     ui.label(txt(&self.notice, MUTED).size(12.));
                 });
             });
@@ -690,9 +701,22 @@ impl Studio {
                 } else {
                     (done + failed + skipped) as f32 / self.textures.len() as f32
                 };
-                ui.add(egui::ProgressBar::new(progress).fill(MINT).text(format!(
-                    "{done} complete  /  {skipped} skipped  /  {failed} failed or cancelled"
-                )));
+                ui.add(
+                    egui::ProgressBar::new(progress)
+                        .fill(MINT)
+                        .desired_height(7.),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(txt(format!("{done} complete"), MINT).size(11.));
+                    ui.label(txt(format!("{skipped} skipped"), MUTED).size(11.));
+                    ui.label(
+                        txt(
+                            format!("{failed} failed or cancelled"),
+                            if failed > 0 { RED } else { MUTED },
+                        )
+                        .size(11.),
+                    );
+                });
                 ui.add_space(20.);
                 self.queue(ui, ctx);
             });
