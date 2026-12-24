@@ -103,11 +103,32 @@ fn preview(ctx: &egui::Context, p: &Path) -> Result<egui::TextureHandle, String>
     {
         return Err("Preview limit: 4096 px / 64 MiB".into());
     }
-    let dds = image_dds::ddsfile::Dds::read(std::fs::File::open(p).map_err(|e| e.to_string())?)
+    use image_dds::ddsfile::{Caps2, D3D10ResourceDimension, MiscFlag};
+    use std::io::Read;
+    let mut data = Vec::new();
+    std::fs::File::open(p)
+        .map_err(|e| e.to_string())?
+        .take(64 * 1024 * 1024 + 1)
+        .read_to_end(&mut data)
         .map_err(|e| e.to_string())?;
-    // Only the first mip of ordinary 2D textures is previewed.
-    if dds.get_num_array_layers() > 1 || dds.get_depth() > 1 {
-        return Err("Array / volume preview not supported".into());
+    if data.len() > 64 * 1024 * 1024 {
+        return Err("Preview limit: 64 MiB".into());
+    }
+    let dds = image_dds::ddsfile::Dds::read(data.as_slice()).map_err(|e| e.to_string())?;
+    // DX10 cubemaps can advertise array_size=1, but contain six faces.
+    if dds.get_num_array_layers() != 1
+        || dds.get_depth() != 1
+        || dds.header.caps2.intersects(Caps2::CUBEMAP | Caps2::VOLUME)
+        || dds.header10.as_ref().is_some_and(|h| {
+            h.misc_flag.contains(MiscFlag::TEXTURECUBE)
+                || h.resource_dimension != D3D10ResourceDimension::Texture2D
+        })
+    {
+        return Err("Array / cubemap / volume preview not supported".into());
+    }
+    let max_mips = 32 - info.width.max(info.height).leading_zeros();
+    if dds.get_num_mipmap_levels() == 0 || dds.get_num_mipmap_levels() > max_mips {
+        return Err("Invalid DDS mipmap count".into());
     }
     let image = image_dds::image_from_dds(&dds, 0).map_err(|e| e.to_string())?;
     let image = image_dds::image::imageops::thumbnail(&image, 512, 512);
@@ -276,6 +297,9 @@ impl Studio {
             }
         }
         if finished || disconnected {
+            if disconnected && !finished {
+                self.notice = "Compression worker ended unexpectedly.".into();
+            }
             self.receiver = None;
             for s in &mut self.states {
                 if matches!(s, Status::Working) {
@@ -508,6 +532,7 @@ impl Studio {
                                         .size(10.),
                                     );
                                 });
+                                let previous_format=t.format;
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -532,6 +557,11 @@ impl Studio {
                                         });
                                     },
                                 );
+                                if t.format!=previous_format {
+                                    self.states[i]=Status::Queued;
+                                    sel=Some(i);
+                                    self.notice="Format selection changed. Existing output files will still be skipped.".into();
+                                }
                             });
                         });
                 }
@@ -800,6 +830,52 @@ mod tests {
         let result = ctx.run(raw, |ctx| app.draw(ctx));
         assert!(result.shapes.len() > 50);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn preview_rejects_dx10_cube_and_bad_mipmap_count() {
+        use image_dds::ddsfile::{D3D10ResourceDimension, Dds, DxgiFormat, NewDxgiParams};
+        let ctx = egui::Context::default();
+        let dir =
+            std::env::temp_dir().join(format!("nvtt-preview-regression-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cube.dds");
+        let mut cube = Dds::new_dxgi(NewDxgiParams {
+            height: 4,
+            width: 4,
+            depth: None,
+            format: DxgiFormat::R8G8B8A8_UNorm,
+            mipmap_levels: Some(1),
+            array_layers: Some(1),
+            caps2: None,
+            is_cubemap: true,
+            resource_dimension: D3D10ResourceDimension::Texture2D,
+            alpha_mode: image_dds::ddsfile::AlphaMode::Straight,
+        })
+        .unwrap();
+        cube.data = vec![127; 4 * 4 * 4 * 6];
+        cube.write(&mut std::fs::File::create(&path).unwrap())
+            .unwrap();
+        assert!(preview(&ctx, &path).err().unwrap().contains("cubemap"));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[136..140].copy_from_slice(&0u32.to_le_bytes());
+        bytes[28..32].copy_from_slice(&99u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&0x2100fu32.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        assert!(preview(&ctx, &path).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn disconnected_worker_reports_failure_and_releases_controls() {
+        let ctx = egui::Context::default();
+        let mut app = Studio::default();
+        app.states = vec![Status::Working];
+        let (tx, rx) = mpsc::channel::<WorkerMessage>();
+        app.receiver = Some(rx);
+        drop(tx);
+        app.poll(&ctx);
+        assert!(app.receiver.is_none());
+        assert!(matches!(app.states[0], Status::Failed(_)));
+        assert!(app.notice.contains("unexpectedly"));
     }
     #[test]
     fn actual_dds_preview_decodes_color() {

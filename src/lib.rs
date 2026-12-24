@@ -53,7 +53,7 @@ pub fn classify(name: &str) -> Format {
         Format::Bc7
     }
 }
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DdsInfo {
     pub width: u32,
     pub height: u32,
@@ -74,6 +74,105 @@ pub fn dds_info(path: &Path) -> io::Result<DdsInfo> {
         height: v(12),
         mips: v(28).max(1),
     })
+}
+/// Verify the requested block-compressed format and complete declared mip payload
+/// before publishing an exporter result. This checks structure, not image quality.
+/// Layout / format IDs: Microsoft DDS_HEADER_DXT10 and DXGI_FORMAT documentation.
+fn validate_encoded(path: &Path, expected: Format) -> io::Result<()> {
+    let mut file = fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut b = [0u8; 148];
+    file.read_exact(&mut b[..128])?;
+    if &b[..4] != b"DDS " {
+        return Err(err("Output is not DDS"));
+    }
+    let v = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+    if v(&b, 4) != 124 || v(&b, 76) != 32 || v(&b, 80) & 4 == 0 {
+        return Err(err("Output is not a block-compressed DDS"));
+    }
+    let (w, h) = (v(&b, 16), v(&b, 12));
+    let mut depth = v(&b, 24).max(1);
+    let caps2 = v(&b, 112);
+    let mut layers = 1u64;
+    let mut header_len = 128u64;
+    let format = match &b[84..88] {
+        b"DX10" => {
+            file.read_exact(&mut b[128..])?;
+            header_len = 148;
+            let (dimension, misc, array) = (v(&b, 132), v(&b, 136), v(&b, 140));
+            if array == 0 {
+                return Err(err("DDS array size is zero"));
+            }
+            layers = u64::from(array);
+            match dimension {
+                2 if h == 1 && depth == 1 && misc & 4 == 0 => (),
+                3 if depth == 1 => {
+                    if misc & 4 != 0 {
+                        if w != h {
+                            return Err(err("DDS cubemap faces must be square"));
+                        }
+                        layers *= 6;
+                    }
+                }
+                4 if array == 1 && misc & 4 == 0 => (),
+                _ => return Err(err("Invalid DDS resource dimensions")),
+            }
+            match v(&b, 128) {
+                79..=81 => Format::Bc4,
+                82..=84 => Format::Bc5,
+                97..=99 => Format::Bc7,
+                _ => return Err(err("Unexpected DXGI output format")),
+            }
+        }
+        code => {
+            if caps2 & 0x200 != 0 {
+                if w != h || caps2 & 0x200000 != 0 {
+                    return Err(err("Invalid legacy DDS cubemap topology"));
+                }
+                layers = u64::from((caps2 & 0xfc00).count_ones());
+                if layers == 0 {
+                    return Err(err("DDS cubemap has no faces"));
+                }
+            }
+            if caps2 & 0x200000 == 0 {
+                depth = 1;
+            }
+            match code {
+                b"ATI1" | b"BC4U" | b"BC4S" => Format::Bc4,
+                b"ATI2" | b"BC5U" | b"BC5S" => Format::Bc5,
+                _ => return Err(err("Unexpected legacy DDS output format")),
+            }
+        }
+    };
+    if format != expected {
+        return Err(err(format!(
+            "Exporter produced {} instead of {}",
+            format.arg(),
+            expected.arg()
+        )));
+    }
+    if w == 0 || h == 0 {
+        return Err(err("Invalid output dimensions"));
+    }
+    let mips = v(&b, 28).max(1);
+    let max_mips = 32 - w.max(h).max(depth).leading_zeros();
+    if mips > max_mips {
+        return Err(err("Output declares too many mip levels"));
+    }
+    let block = if format == Format::Bc4 { 8u128 } else { 16u128 };
+    let mut required = u128::from(header_len);
+    for mip in 0..mips {
+        let mw = u128::from((w >> mip).max(1));
+        let mh = u128::from((h >> mip).max(1));
+        let md = u128::from((depth >> mip).max(1));
+        required += mw.div_ceil(4) * mh.div_ceil(4) * md * block * u128::from(layers);
+    }
+    if u128::from(len) < required {
+        return Err(err(format!(
+            "Truncated DDS output: {len} bytes, need at least {required}"
+        )));
+    }
+    Ok(())
 }
 #[derive(Clone, Debug)]
 pub struct Texture {
@@ -312,7 +411,7 @@ fn encode_one(t: &Texture, s: &Settings, cancel: &AtomicBool) -> Outcome {
         if !meta.is_file() || meta.len() <= 128 {
             return Err(err("Exporter did not create a valid DDS file"));
         }
-        dds_info(&tmp)?;
+        validate_encoded(&tmp, t.format)?;
         if cancel.load(Ordering::Relaxed) {
             return Ok(Outcome::Cancelled);
         }
@@ -338,6 +437,13 @@ pub fn run(
     mut event: impl FnMut(Event),
 ) -> io::Result<()> {
     validate(input, &s.output)?;
+    if textures.is_empty() {
+        return Err(err("No valid DDS textures to encode"));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        event(Event::Complete);
+        return Ok(());
+    }
     if !s.exporter.is_file() {
         return Err(err("Select an installed nvtt_export executable"));
     }
@@ -354,12 +460,20 @@ pub fn run(
         }
         event(Event::Started(i));
         let outcome = match t.path.canonicalize() {
-            Ok(path) if path.parent() == Some(input.as_path()) => {
+            Ok(path)
+                if path.parent() == Some(input.as_path())
+                    && path.file_name() == t.path.file_name()
+                    && fs::symlink_metadata(&t.path)
+                        .is_ok_and(|m| m.is_file() && m.len() == t.bytes)
+                    && dds_info(&path).is_ok_and(|info| info == t.info) =>
+            {
                 let mut t = t.clone();
                 t.path = path;
                 encode_one(&t, &settings, cancel)
             }
-            _ => Outcome::Failed("Texture no longer belongs to input directory".into()),
+            _ => Outcome::Failed(
+                "Texture removed, replaced or changed; rescan the source folder".into(),
+            ),
         };
         event(Event::Finished(i, outcome));
     }
@@ -461,6 +575,62 @@ mod tests {
             ]
             .map(OsString::from)
         );
+    }
+    #[test]
+    fn block_payload_validation_handles_odd_mips_and_cube_arrays() {
+        let p = tmp();
+        let path = p.join("odd.dds");
+        let fixture =
+            |dxgi: u32, w: u32, h: u32, mips: u32, array: u32, cube: bool, payload: usize| {
+                let mut b = vec![0; 148 + payload];
+                b[..4].copy_from_slice(b"DDS ");
+                b[84..88].copy_from_slice(b"DX10");
+                for (i, v) in [
+                    (4, 124),
+                    (12, h),
+                    (16, w),
+                    (28, mips),
+                    (76, 32),
+                    (80, 4),
+                    (128, dxgi),
+                    (132, 3),
+                    (136, if cube { 4 } else { 0 }),
+                    (140, array),
+                ] {
+                    b[i..i + 4].copy_from_slice(&v.to_le_bytes());
+                }
+                fs::write(&path, b).unwrap();
+            };
+        // 7x5 BC4 has four blocks on mip 0, and one on each of mips 1 and 2.
+        fixture(80, 7, 5, 3, 1, false, 48);
+        assert!(validate_encoded(&path, Format::Bc4).is_ok());
+        fixture(80, 7, 5, 3, 1, false, 47);
+        assert!(validate_encoded(&path, Format::Bc4).is_err());
+        fixture(83, 7, 5, 3, 1, false, 96);
+        assert!(validate_encoded(&path, Format::Bc5).is_ok());
+        fixture(98, 7, 5, 3, 1, false, 96);
+        assert!(validate_encoded(&path, Format::Bc7).is_ok());
+        assert!(validate_encoded(&path, Format::Bc5).is_err());
+        fixture(98, 4, 4, 1, 2, true, 192);
+        assert!(validate_encoded(&path, Format::Bc7).is_ok());
+        fixture(98, 4, 4, 1, 2, true, 191);
+        assert!(validate_encoded(&path, Format::Bc7).is_err());
+        fixture(98, 4, 8, 1, 1, true, 192);
+        assert!(validate_encoded(&path, Format::Bc7).is_err());
+        fixture(98, 4, 4, 32, 1, false, 64);
+        assert!(validate_encoded(&path, Format::Bc7).is_err());
+        fixture(98, u32::MAX, u32::MAX, 32, u32::MAX, true, 16);
+        assert!(validate_encoded(&path, Format::Bc7).is_err());
+        // Common legacy ATI2 normal-map header.
+        let mut b = vec![0; 144];
+        b[..4].copy_from_slice(b"DDS ");
+        b[84..88].copy_from_slice(b"ATI2");
+        for (i, v) in [(4, 124u32), (12, 4), (16, 4), (28, 1), (76, 32), (80, 4)] {
+            b[i..i + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        fs::write(&path, b).unwrap();
+        assert!(validate_encoded(&path, Format::Bc5).is_ok());
+        fs::remove_dir_all(p).unwrap();
     }
     #[test]
     fn staging_is_unique_and_clean() {

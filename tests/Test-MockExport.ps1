@@ -16,7 +16,7 @@ function Assert-True {
 try {
     [void][IO.Directory]::CreateDirectory($source)
     [void][IO.Directory]::CreateDirectory($destination)
-    $names = @('texture.dds', 'rock_normal.dds', 'rock_roughness.dds', 'z_fail.dds', 'zz_success.dds')
+    $names = @('texture.dds', 'rock_normal.dds', 'rock_roughness.dds', 'z_fail.dds', 'z_invalid.dds', 'z_missing.dds', 'z_truncated.dds', 'z_wrong.dds', 'zz_success.dds')
     $hashes = @{}
     foreach ($name in $names) {
         $path = Join-Path $source $name
@@ -52,7 +52,19 @@ public static class MockExporter {
         if (Array.IndexOf(new string[] { "bc7", "bc5", "bc4" }, args[4]) < 0) {
             return 26;
         }
-        File.WriteAllText(args[2], "mock:" + args[4]);
+        string name = Path.GetFileName(args[0]);
+        if (name == "z_invalid.dds") { File.WriteAllText(args[2], "not a DDS"); return 0; }
+        if (name == "z_missing.dds") { return 0; }
+        int format = args[4] == "bc4" ? 80 : args[4] == "bc5" ? 83 : 98;
+        if (name == "z_wrong.dds") format = 71;
+        int block = format == 80 ? 8 : 16;
+        byte[] bytes = new byte[148 + (name == "z_truncated.dds" ? block - 1 : block)];
+        Array.Copy(System.Text.Encoding.ASCII.GetBytes("DDS "), bytes, 4);
+        int[] offsets = { 4, 8, 12, 16, 28, 76, 80, 108, 128, 132, 140 };
+        int[] values = { 124, 0x81007, 4, 4, 1, 32, 4, 0x1000, format, 3, 1 };
+        for (int i=0; i<offsets.Length; i++) Array.Copy(BitConverter.GetBytes(values[i]),0,bytes,offsets[i],4);
+        Array.Copy(System.Text.Encoding.ASCII.GetBytes("DX10"),0,bytes,84,4);
+        File.WriteAllBytes(args[2],bytes);
         return 0;
     }
 }
@@ -66,12 +78,14 @@ public static class MockExporter {
     $lines = @(& $launcher -InputDirectory $source -OutputDirectory $destination -ExporterPath $mock)
     $status = $LASTEXITCODE
     Assert-True ($status -eq 1) 'A single exporter failure must return exit 1.'
-    Assert-True ($lines -contains 'Summary: 3 compressed, 0 planned, 1 skipped, 1 failed.') 'Summary must reflect successful, skipped and failed files.'
+    Assert-True ($lines -contains 'Summary: 3 compressed, 0 planned, 1 skipped, 5 failed.') 'Summary must reflect successful, skipped and failed files.'
     Assert-True ([IO.File]::ReadAllText($existing) -eq 'keep me') 'Existing destination should not change.'
-    Assert-True ([IO.File]::ReadAllText((Join-Path $destination 'rock_normal.dds')) -eq 'mock:bc5') 'BC5 argument missing.'
-    Assert-True ([IO.File]::ReadAllText((Join-Path $destination 'rock_roughness.dds')) -eq 'mock:bc4') 'BC4 argument missing.'
-    Assert-True ([IO.File]::ReadAllText((Join-Path $destination 'zz_success.dds')) -eq 'mock:bc7') 'Processing should continue after the failed file.'
-    Assert-True (-not (Test-Path -LiteralPath (Join-Path $destination 'z_fail.dds'))) 'Failed output must not become final.'
+    Assert-True ([BitConverter]::ToUInt32([IO.File]::ReadAllBytes((Join-Path $destination 'rock_normal.dds')),128) -eq 83) 'BC5 argument missing.'
+    Assert-True ([BitConverter]::ToUInt32([IO.File]::ReadAllBytes((Join-Path $destination 'rock_roughness.dds')),128) -eq 80) 'BC4 argument missing.'
+    Assert-True ([BitConverter]::ToUInt32([IO.File]::ReadAllBytes((Join-Path $destination 'zz_success.dds')),128) -eq 98) 'Processing should continue after the failed file.'
+    foreach ($bad in @('z_fail.dds','z_invalid.dds','z_missing.dds','z_truncated.dds','z_wrong.dds')) {
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $destination $bad))) "Invalid output must not become final: $bad"
+    }
     Assert-True (@(Get-ChildItem -LiteralPath $destination -Filter 'nvtt-*.dds').Count -eq 0) 'Staging files should be cleaned.'
     foreach ($name in $names) {
         Assert-True ((Get-FileHash -LiteralPath (Join-Path $source $name)).Hash -eq $hashes[$name]) "Original changed: $name"
@@ -91,7 +105,7 @@ public static class MockExporter {
     Assert-True ($sameDirectoryStatus -eq 1) 'Same-directory output must be rejected.'
     Assert-True ($missingInputStatus -eq 1) 'Missing input must be rejected.'
 
-    Write-Host 'PASS: actual Windows launcher, mock NVTT argument passing, no overwrite, successful staging, failure cleanup, continuing after failure, and input guards.'
+    Write-Host 'PASS: actual Windows launcher, mock NVTT argument passing, no overwrite, successful staging, invalid/missing/truncated/wrong-format output rejection, failure cleanup, continuing after failure, and input guards.'
 }
 finally {
     if (Test-Path -LiteralPath $root) {

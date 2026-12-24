@@ -21,7 +21,7 @@
 | **Smart queue** | Drop or browse a folder, inspect DDS dimensions and mip counts, filter filenames, choose BC7, BC5 or BC4 per texture. |
 | **Texture inspector** | View decoded original and successfully exported top-level images for supported 2D DDS formats. |
 | **Live progress** | See per-file status, completed/skipped/failed counts and actual disk-size change. |
-| **Safe by design** | No overwrite, separate destination, temporary staging, basic DDS header check, cancellation and timeouts. |
+| **Safe by design** | No overwrite, separate destination, temporary staging, DDS format and mip-payload validation, cancellation and timeouts. |
 | **Native desktop + CLI** | GUI for artists; a no-GUI CLI and dry run for automated workflows. |
 
 ## Quick start
@@ -64,7 +64,7 @@ flowchart LR
   C --> D["Rust worker"]
   D --> E["nvtt_export"]
   E --> F["Private staging"]
-  F --> G["Validate header"]
+  F --> G["Validate format + payload"]
   G --> H["Publish without overwrite"]
   H --> I["Preview + size delta"]
 ```
@@ -80,6 +80,6 @@ python3 scripts/demo_assets.py demo-textures
 cargo run --locked -- --demo demo-textures
 ```
 
-The demo uses generated DDS files and disables encoding; it is not a benchmark. Mock exporter tests cover original flag ordering, format precedence, path safety, no overwrite, successful staging, simulated failure and invalid output handling, continued processing, cancellation and cleanup. The mock copies data and does **not** encode it. Real NVIDIA/GPU compatibility and resulting visual quality require hardware validation. Preview limits: ordinary 2D DDS only, up to 4096 × 4096 and 64 MiB per file.
+The demo uses generated DDS files and disables encoding; it is not a benchmark. Regression tests cover original flag ordering, format precedence, literal path handling, stale plans, CLI dry runs and empty inputs, no overwrite including concurrent output creation, successful staging, truncated/wrong-format/missing outputs, continued processing, cancellation and cleanup. The mock emits synthetic structurally valid DDS blocks and does **not** encode the source. The validation checks declared mip payloads and block formats, not the full requested mip chain, exact image dimensions after effects, or visual quality. Real NVIDIA/GPU compatibility and resulting visual quality require hardware validation. Preview limits: ordinary single-layer 2D DDS only, up to 4096 × 4096 and 64 MiB per file. Cubemaps, arrays and volume previews are rejected.
 
 The [legacy batch version](docs/legacy-batch.md) remains available and unchanged from the safety-review branch. NVIDIA Texture Tools is not bundled or redistributed. EasyNVTT is an independent companion utility, not an official NVIDIA product.

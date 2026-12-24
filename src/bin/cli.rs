@@ -23,6 +23,10 @@ fn main() -> std::process::ExitCode {
     for warning in warnings {
         eprintln!("{warning}");
     }
+    if textures.is_empty() {
+        eprintln!("No valid DDS textures found.");
+        return std::process::ExitCode::FAILURE;
+    }
     for t in &textures {
         println!(
             "{}  {}  {}x{}",
