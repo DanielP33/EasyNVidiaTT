@@ -103,7 +103,10 @@ function Confirm-EncodedDds {
                 ($dimension -eq 3 -and $depth -ne 1) -or
                 ($dimension -eq 4 -and ($layers -ne 1 -or $cube)) -or
                 $dimension -notin @(2,3,4)) { throw 'Invalid DDS resource dimensions.' }
-            if ($cube) { $layers *= 6 }
+            if ($cube) {
+                if ($width -ne $height) { throw 'DDS cubemap faces must be square.' }
+                $layers *= 6
+            }
             if ($dxgi -in @(79,80,81)) { $format = 'bc4' }
             elseif ($dxgi -in @(82,83,84)) { $format = 'bc5' }
             elseif ($dxgi -in @(97,98,99)) { $format = 'bc7' }
@@ -113,6 +116,7 @@ function Confirm-EncodedDds {
             $caps = [BitConverter]::ToUInt32($header,112)
             if (($caps -band 0x200000) -eq 0) { $depth = 1 }
             if (($caps -band 0x200) -ne 0) {
+                if ($width -ne $height -or ($caps -band 0x200000) -ne 0) { throw 'Invalid legacy DDS cubemap topology.' }
                 $layers = 0
                 foreach ($face in @(0x400,0x800,0x1000,0x2000,0x4000,0x8000)) {
                     if (($caps -band $face) -ne 0) { $layers++ }
