@@ -29,7 +29,7 @@ try {
 
     # This disposable executable checks the incoming command arguments and
     # simulates output/failure. It never uses NVTT or reads actual textures.
-    Add-Type -TypeDefinition @'
+    $mockSourceCode = @'
 using System;
 using System.IO;
 
@@ -56,7 +56,12 @@ public static class MockExporter {
         return 0;
     }
 }
-'@ -Language CSharp -OutputAssembly $mock -OutputType ConsoleApplication
+'@
+    $mockSource = Join-Path $root 'MockExporter.cs'
+    [IO.File]::WriteAllText($mockSource, $mockSourceCode)
+    $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    & $compiler /nologo /target:exe "/out:$mock" $mockSource
+    Assert-True ($LASTEXITCODE -eq 0) 'Could not compile the disposable mock exporter.'
 
     $lines = @(& $launcher -InputDirectory $source -OutputDirectory $destination -ExporterPath $mock)
     $status = $LASTEXITCODE
