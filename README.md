@@ -6,7 +6,7 @@
 
 [![Rust](https://img.shields.io/badge/Rust-native-97f13d?style=flat-square&logo=rust&labelColor=121a25)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/Windows-primary-5acbf6?style=flat-square&logo=windows&labelColor=121a25)](#quick-start)
-[![CI](https://github.com/DanielP33/EasyNVidiaTT/actions/workflows/rust-studio.yml/badge.svg)](https://github.com/DanielP33/EasyNVidiaTT/actions/workflows/rust-studio.yml)
+[![CI](https://github.com/DanielP33/EasyNVidiaTT/actions/workflows/rust-studio.yml/badge.svg?branch=main)](https://github.com/DanielP33/EasyNVidiaTT/actions/workflows/rust-studio.yml)
 
 > Development preview. The app is the workflow layer, not a replacement for NVIDIA's encoder. Real GPU compression must be validated on the installed exporter version.
 
@@ -27,7 +27,7 @@
 ## Quick start
 
 1. Install the official [NVIDIA Texture Tools Exporter](https://developer.nvidia.com/texture-tools-exporter) separately.
-2. On this development branch, open the successful Rust Texture Studio workflow run and download the **EasyNVTT-Windows-preview** artifact, or build locally with stable Rust.
+2. Download the Windows x64 development preview from [GitHub Releases](https://github.com/DanielP33/EasyNVidiaTT/releases). If a preview is not published yet, open the latest successful [Rust Texture Studio main-branch workflow](https://github.com/DanielP33/EasyNVidiaTT/actions/workflows/rust-studio.yml?query=branch%3Amain) and download the **EasyNVTT-Windows-preview** artifact (GitHub sign-in may be required), or build locally with stable Rust. The workflow artifact contains a ZIP plus its SHA-256 sidecar; extract the outer artifact first. Compare the inner ZIP's hash against the sidecar using `Get-FileHash -Algorithm SHA256 .\EasyNVTT-v0.2.0-preview.1-windows-x64.zip` in PowerShell, then extract the ZIP. This preview is unsigned.
 3. Launch `easy-nvtt.exe`. Select the source DDS folder, a separate output directory on a filesystem that supports hard links (e.g. NTFS), and the installed `nvtt_export.exe`.
 4. Review the suggested formats, adjust quality/mipmaps/effects if desired, then select **Start compression**. First use disposable copies of a few representative textures.
 
@@ -80,6 +80,6 @@ python3 scripts/demo_assets.py demo-textures
 cargo run --locked -- --demo demo-textures
 ```
 
-The demo uses generated DDS files and disables encoding; it is not a benchmark. Regression tests cover original flag ordering, format precedence, literal path handling, stale plans, CLI dry runs and empty inputs, no overwrite including concurrent output creation, successful staging, truncated/wrong-format/missing outputs, continued processing, cancellation and cleanup. The mock emits synthetic structurally valid DDS blocks and does **not** encode the source. The validation checks declared mip payloads and block formats, not the full requested mip chain, exact image dimensions after effects, or visual quality. Real NVIDIA/GPU compatibility and resulting visual quality require hardware validation. Preview limits: ordinary single-layer 2D DDS only, up to 4096 × 4096 and 64 MiB per file. Cubemaps, arrays and volume previews are rejected.
+The demo uses generated DDS files and disables encoding; it is not a benchmark. Windows/Linux CI runs on pull requests and pushes to main. It also verifies the packaged Windows x64 CLI on generated DDS inputs using a no-write dry run. Regression tests cover original flag ordering, format precedence, literal path handling, stale plans, CLI dry runs and empty inputs, no overwrite including concurrent output creation, successful staging, truncated/wrong-format/missing outputs, continued processing, cancellation and cleanup. The mock emits synthetic structurally valid DDS blocks and does **not** encode the source. The validation checks declared mip payloads and block formats, not the full requested mip chain, exact image dimensions after effects, or visual quality. Real NVIDIA/GPU compatibility and resulting visual quality require hardware validation. Preview limits: ordinary single-layer 2D DDS only, up to 4096 × 4096 and 64 MiB per file. Cubemaps, arrays and volume previews are rejected.
 
-The [legacy batch version](docs/legacy-batch.md) remains available and unchanged from the safety-review branch. NVIDIA Texture Tools is not bundled or redistributed. EasyNVTT is an independent companion utility, not an official NVIDIA product.
+The [legacy batch version](docs/legacy-batch.md) remains available in the repository. NVIDIA Texture Tools is not bundled or redistributed. EasyNVTT is an independent companion utility, not an official NVIDIA product.
