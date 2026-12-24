@@ -1,0 +1,35 @@
+[package]
+name = "easy-nvtt"
+version = "0.2.0"
+edition = "2021"
+description = "A safe, native DDS texture batch studio for NVIDIA Texture Tools"
+default-run = "easy-nvtt"
+
+[dependencies]
+eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"], optional = true }
+rfd = { version = "=0.15.3", optional = true }
+image_dds = { version = "=0.7.2", default-features = false, features = ["ddsfile", "image"], optional = true }
+
+[features]
+default = ["desktop"]
+desktop = ["dep:eframe", "dep:rfd", "dep:image_dds"]
+test-support = []
+
+[[bin]]
+name = "easy-nvtt"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "nvtt-cli"
+path = "src/bin/cli.rs"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[[bin]]
+name = "mock-exporter"
+path = "tests/support/mock_exporter.rs"
+required-features = ["test-support"]
+test = false
