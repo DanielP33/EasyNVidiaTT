@@ -1,56 +1,81 @@
-# EasyNvidiaTT
+<p align="center"><img src="assets/studio-hero.svg" alt="Texture Studio — Native Rust DDS batch pipeline" width="100%"></p>
 
-A lightweight Windows utility for batch-compressing DDS textures with NVIDIA Texture Tools Exporter. It selects a compression format by filename, keeps originals separate from outputs, and shows a summary of what happened.
+# EasyNVTT · Texture Studio
 
-## Requirements
+**Turn a folder of DDS textures into an organized compression queue.** A native Rust desktop companion to NVIDIA Texture Tools Exporter, with automatic format suggestions, an inspector, progress, and protected output. No editing scripts or quoting dozens of paths.
 
-- Windows with Windows PowerShell 5.1
-- [NVIDIA Texture Tools Exporter](https://developer.nvidia.com/texture-tools-exporter), including its standalone **nvtt_export.exe** (not needed for dry runs)
+[![Rust](https://img.shields.io/badge/Rust-native-97f13d?style=flat-square&logo=rust&labelColor=121a25)](https://www.rust-lang.org/)
+[![Platform](https://img.shields.io/badge/Windows-primary-5acbf6?style=flat-square&logo=windows&labelColor=121a25)](#quick-start)
+[![CI](https://github.com/DanielP33/EasyNVidiaTT/actions/workflows/rust-studio.yml/badge.svg)](https://github.com/DanielP33/EasyNVidiaTT/actions/workflows/rust-studio.yml)
 
-Keep **batch_compression.bat** and **Compress-Textures.ps1** together. No administrator access or system-wide PowerShell policy changes are required by the utility. If your environment blocks script execution, review the script and follow your local execution policy instead of lowering it system-wide.
+> Development preview. The app is the workflow layer, not a replacement for NVIDIA's encoder. Real GPU compression must be validated on the installed exporter version.
+
+## What makes it different
+
+| Studio | What it does |
+|---|---|
+| **Smart queue** | Drop or browse a folder, inspect DDS dimensions and mip counts, filter filenames, choose BC7, BC5 or BC4 per texture. |
+| **Texture inspector** | View decoded original and successfully exported top-level images for supported 2D DDS formats. |
+| **Live progress** | See per-file status, completed/skipped/failed counts and actual disk-size change. |
+| **Safe by design** | No overwrite, separate destination, temporary staging, basic DDS header check, cancellation and timeouts. |
+| **Native desktop + CLI** | GUI for artists; a no-GUI CLI and dry run for automated workflows. |
 
 ## Quick start
 
-From a Command Prompt in the downloaded repository, preview the selected formats before compressing:
+1. Install the official [NVIDIA Texture Tools Exporter](https://developer.nvidia.com/texture-tools-exporter) separately.
+2. On this development branch, open the successful Rust Texture Studio workflow run and download the **EasyNVTT-Windows-preview** artifact, or build locally with stable Rust.
+3. Launch `easy-nvtt.exe`. Select the source DDS folder, a separate output directory on a filesystem that supports hard links (e.g. NTFS), and the installed `nvtt_export.exe`.
+4. Review the suggested formats, adjust quality/mipmaps/effects if desired, then select **Start compression**. First use disposable copies of a few representative textures.
 
-```bat
-batch_compression.bat -InputDirectory "C:\textures" -OutputDirectory "C:\compressed" -DryRun
+```powershell
+cargo build --locked --release --bins
+.\target\release\easy-nvtt.exe
 ```
 
-Dry runs do not call NVTT, create the destination directory, or write textures. When ready, remove **-DryRun** and, if NVTT is not on PATH or next to the scripts, supply its installed path:
+CLI (no graphics dependency needed):
 
-```bat
-batch_compression.bat -InputDirectory "C:\textures" -OutputDirectory "C:\compressed" -ExporterPath "C:\Program Files\NVIDIA Corporation\NVIDIA Texture Tools\nvtt_export.exe"
+```powershell
+cargo run --locked --no-default-features --bin nvtt-cli -- "C:\textures" "C:\compressed" "C:\path\nvtt_export.exe" --dry-run
 ```
 
-The exporter path above is an example; use your installed location. In PowerShell, prefix the batch file with `.\`. Run **batch_compression.bat -Help** to see command usage.
+Remove `--dry-run` only when ready to create outputs; the CLI uses the original normal-quality, mipmap and serialized-effects options. The desktop defaults to neutral effects and offers a legacy-effects toggle.
 
-Only DDS files directly inside the input directory are processed (not subdirectories). Choose a separate output directory. Output filenames are retained; existing destination files are skipped, not overwritten. New exports are staged in a temporary DDS file and moved to the final name only when the exporter returns success and the file is non-empty.
+## Classification
 
-## Compression decisions
-
-The original filename-based rules remain unchanged. Matching is case-insensitive, and rules listed later override earlier rules.
-
-| Rule | Example file | Output |
+| Priority (highest first) | Format | Example |
 |---|---|---|
-| Default | material_color.dds | BC7 |
-| Normal or bump | rock_normal.dds | BC5 |
-| Roughness, metalness, AO or other grayscale naming | rock_roughness.dds | BC4 |
-| UI or crosshair (last override) | hud_icon_normal.dds | BC7 |
+| UI / reticle / icon | **BC7** | `hud_icon_normal.dds` |
+| Roughness / metalness / AO | **BC4** | `stone_roughness.dds` |
+| Normal / bump | **BC5** | `stone_normal.dds` |
+| Default color | **BC7** | `stone_color.dds` |
 
-These are literal substring heuristics, not image analysis. Some broad tokens may match unrelated filenames, and normal maps can need different channel layouts. Review the dry run and use NVTT directly for exceptions. Results depend on source texture, settings, and exporter version.
+These are the original, broad filename substring rules, not semantic image analysis. Review the choices, especially packed maps or alpha channels. The app does not recurse into subfolders. Output stats describe on-disk file sizes, not GPU memory or objective visual quality.
 
-The old defaults (normal quality, mipmap generation, box mip filter, zcmp setting, and serialized-effects options) are retained. The exporter flag set may be version-dependent: check **nvtt_export.exe --help** if your installed version rejects a flag.
+## Architecture
 
-## Status and verification
+```mermaid
+flowchart LR
+  A["DDS folder"] --> B["Scan + inspect"]
+  B --> C["Editable queue"]
+  C --> D["Rust worker"]
+  D --> E["nvtt_export"]
+  E --> F["Private staging"]
+  F --> G["Validate header"]
+  G --> H["Publish without overwrite"]
+  H --> I["Preview + size delta"]
+```
 
-- **PLAN:** would be compressed with the listed format.
-- **PROCESS:** actual export attempted.
-- **SKIP:** destination already exists.
-- **FAILED:** export or final file move did not succeed. Remaining files continue; the summary counts failures, and the script returns a nonzero exit code.
+The desktop uses egui/eframe, previews use image_dds (decode only), and the batch engine is independent of the UI. Native exporter execution passes literal arguments without shell interpolation. Any previously existing destination is left untouched. Output publication uses a hard link on the same filesystem; unsupported filesystems fail safely rather than risk overwriting. On cancellation, completed files remain, and the active temporary output is removed.
 
-Exit status **0** means the run completed without detected errors, including intentionally skipped files. Exit **1** means an error occurred; exit **2** means required arguments are missing.
+## Verify
 
-First test with copies of a few representative textures in a disposable folder; inspect the resulting DDS files in the exporter or target application. A successful export and a non-empty output do not guarantee visually correct channels or compression quality. The utility does not overwrite your source files or validate rendered textures.
+```bash
+cargo test --locked --no-default-features --features test-support
+cargo test --locked --all-features
+python3 scripts/demo_assets.py demo-textures
+cargo run --locked -- --demo demo-textures
+```
 
-A no-dependency Windows smoke test can be run with **powershell.exe -NoProfile -File .\tests\Test-DryRun.ps1** (it requires PowerShell, not NVTT).
+The demo uses generated DDS files and disables encoding; it is not a benchmark. Mock exporter tests cover original flag ordering, format precedence, path safety, no overwrite, successful staging, simulated failure and invalid output handling, continued processing, cancellation and cleanup. The mock copies data and does **not** encode it. Real NVIDIA/GPU compatibility and resulting visual quality require hardware validation. Preview limits: ordinary 2D DDS only, up to 4096 × 4096 and 64 MiB per file.
+
+The [legacy batch version](docs/legacy-batch.md) remains available and unchanged from the safety-review branch. NVIDIA Texture Tools is not bundled or redistributed. EasyNVTT is an independent companion utility, not an official NVIDIA product.

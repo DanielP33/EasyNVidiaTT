@@ -1,0 +1,50 @@
+name: Rust Texture Studio
+on:
+  pull_request:
+  push:
+    branches: ['dot/rust-texture-studio']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked --all-features
+      - run: cargo +stable build --locked --release --bins
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EasyNVTT-Windows-preview
+          path: |
+            target/release/easy-nvtt.exe
+            target/release/nvtt-cli.exe
+            README.md
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dev libxkbcommon-dev libwayland-dev imagemagick
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked --all-features
+      - run: cargo +stable build --locked --bin easy-nvtt
+      - run: python3 scripts/demo_assets.py demo-textures
+      - name: Launch actual app and capture synthetic DDS demo
+        run: |
+          xvfb-run -a -s "-screen 0 1280x900x24" bash -eu -c '
+            target/debug/easy-nvtt --demo demo-textures >app.log 2>&1 &
+            app=$!
+            trap "kill $app 2>/dev/null || true" EXIT
+            sleep 7
+            kill -0 "$app"
+            import -window root -crop 1220x820+0+0 studio-demo.png
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Studio-actual-UI
+          path: |
+            studio-demo.png
+            app.log
