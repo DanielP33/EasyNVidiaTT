@@ -1,12 +1,19 @@
 name: Rust Texture Studio
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish v0.2.0-preview.1 (main only; requires both jobs to pass)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: texture-studio-${{ github.ref }}
-  cancel-in-progress: true
+  group: texture-studio-${{ github.event_name == 'workflow_dispatch' && inputs.publish_preview && 'release-preview' || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' || !inputs.publish_preview }}
 jobs:
   windows:
     runs-on: windows-latest
@@ -16,13 +23,35 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked --all-features
       - run: cargo +stable build --locked --release --bins
+      - name: Package and verify Windows x64 preview
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ARCH -ne 'X64') { throw 'Expected Windows x64 runner' }
+          $bundle = Join-Path $PWD 'preview-bundle'
+          $verify = Join-Path $PWD 'verify-bundle'
+          $zip = 'EasyNVTT-v0.2.0-preview.1-windows-x64.zip'
+          New-Item -ItemType Directory -Path $bundle | Out-Null
+          Copy-Item target/release/easy-nvtt.exe,target/release/nvtt-cli.exe,README.md -Destination $bundle
+          Set-Content -Encoding ascii -Path (Join-Path $bundle 'SOURCE-COMMIT.txt') -Value (git rev-parse HEAD)
+          Compress-Archive -Path "$bundle/*" -DestinationPath $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $PWD "$zip.sha256"), "$hash  $zip`n", [Text.Encoding]::ASCII)
+          Expand-Archive -LiteralPath $zip -DestinationPath $verify
+          foreach ($file in @('easy-nvtt.exe','nvtt-cli.exe','README.md','SOURCE-COMMIT.txt')) {
+            if ((Get-FileHash -LiteralPath (Join-Path $verify $file)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $bundle $file)).Hash) { throw "Archive mismatch: $file" }
+          }
+          python scripts/demo_assets.py release-test-textures
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture generation failed' }
+          & (Join-Path $verify 'nvtt-cli.exe') release-test-textures release-test-output unused-exporter.exe --dry-run
+          if ($LASTEXITCODE -ne 0 -or (Test-Path release-test-output)) { throw 'Packaged CLI dry-run failed or wrote output' }
+          Write-Host "Verified Windows preview archive SHA-256: $hash"
       - uses: actions/upload-artifact@v4
         with:
           name: EasyNVTT-Windows-preview
           path: |
-            target/release/easy-nvtt.exe
-            target/release/nvtt-cli.exe
-            README.md
+            EasyNVTT-v0.2.0-preview.1-windows-x64.zip
+            EasyNVTT-v0.2.0-preview.1-windows-x64.zip.sha256
+          if-no-files-found: error
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -57,3 +86,53 @@ jobs:
           path: |
             studio-demo.png
             app.log
+  publish-preview:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_preview
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: EasyNVTT-Windows-preview
+      - name: Verify release package
+        run: |
+          set -euo pipefail
+          zip=EasyNVTT-v0.2.0-preview.1-windows-x64.zip
+          sha256sum --check "$zip.sha256"
+          python3 -m zipfile -t "$zip"
+          test "$(unzip -p "$zip" SOURCE-COMMIT.txt | tr -d '\r\n')" = "$GITHUB_SHA"
+      - name: Publish one fixed prerelease without replacing existing tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v0.2.0-preview.1
+          zip=EasyNVTT-v0.2.0-preview.1-windows-x64.zip
+          # Refuse to reuse a tag, even if an earlier release attempt left it behind.
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref' > existing-refs
+          if grep -Fxq "refs/tags/$tag" existing-refs; then
+            echo "Release tag already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          cat > release-notes.md <<'NOTES'
+          ## Windows x64 development preview
+
+          Native Rust DDS batch workflow with an editable queue, decoded texture inspector, protected output, cancellation and a standalone CLI.
+
+          **Requires a separately installed NVIDIA Texture Tools Exporter.** Neither the exporter nor drivers are bundled. Actual NVIDIA/GPU compression, resulting visual quality and Windows desktop interaction on physical hardware still require testing. Automated Windows/Linux regressions use generated fixtures and a mock exporter, not real texture compression. The Linux native UI is smoke-tested separately; the packaged Windows CLI is dry-run tested.
+
+          ### Download and run
+          - Download the Windows x64 ZIP and its SHA-256 sidecar. Compare the ZIP hash using PowerShell `Get-FileHash -Algorithm SHA256 .\EasyNVTT-v0.2.0-preview.1-windows-x64.zip` with the sidecar.
+          - Extract the ZIP and open `easy-nvtt.exe`; select `nvtt_export.exe` from your installed NVIDIA exporter.
+          - Start with disposable copies of representative DDS files and a separate output directory on NTFS or another hard-link-capable filesystem. Existing outputs are never intentionally overwritten.
+          - `nvtt-cli.exe` provides automation and a no-write `--dry-run` option.
+
+          The original batch workflow remains available in the repository. This is an unsigned development preview, not a stable release.
+          NOTES
+          printf '\nSource commit: `%s`. Windows and Linux test jobs: %s/%s/actions/runs/%s.\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_RUN_ID" >> release-notes.md
+          gh release create "$tag" "$zip" "$zip.sha256" --target "$GITHUB_SHA" --prerelease --latest=false --title "EasyNVTT Texture Studio 0.2.0 Preview 1" --notes-file release-notes.md
+          gh release view "$tag" --json isDraft,isPrerelease,tagName,url,assets
