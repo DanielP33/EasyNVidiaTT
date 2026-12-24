@@ -1,11 +1,12 @@
 name: Rust Texture Studio
 on:
   pull_request:
-  push:
-    branches: ['dot/rust-texture-studio']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: texture-studio-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   windows:
     runs-on: windows-latest

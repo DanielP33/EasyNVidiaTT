@@ -320,7 +320,7 @@ impl Studio {
                 ui.add_space(10.);
                 ui.label(txt("ENCODING QUALITY",MUTED).size(11.).strong());
                 egui::ComboBox::from_id_salt("quality").selected_text(self.settings.quality.arg()).width(ui.available_width()-12.).show_ui(ui,|ui|{for q in Quality::ALL {ui.selectable_value(&mut self.settings.quality,q,q.arg());}});
-                ui.checkbox(&mut self.settings.mipmaps,"Generate mipmaps");
+                ui.checkbox(&mut self.settings.mipmaps,"Regenerate mipmaps");
                 ui.checkbox(&mut self.settings.legacy_effects,"Legacy sharpening / effects").on_hover_text("Passes the original batch script's serialized effect and zcmp settings. Off by default for neutral output.");
             });
         });
@@ -708,6 +708,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1220., 820.])
+            .with_position([0., 0.])
             .with_min_inner_size([1000., 650.]),
         ..Default::default()
     };
@@ -733,4 +734,30 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_dds_preview_decodes_color() {
+        use image_dds::ddsfile::{D3D10ResourceDimension, Dds, DxgiFormat, NewDxgiParams};
+        let mut dds = Dds::new_dxgi(NewDxgiParams {
+            height: 2,
+            width: 2,
+            depth: None,
+            format: DxgiFormat::R8G8B8A8_UNorm,
+            mipmap_levels: Some(1),
+            array_layers: None,
+            caps2: None,
+            is_cubemap: false,
+            resource_dimension: D3D10ResourceDimension::Texture2D,
+            alpha_mode: image_dds::ddsfile::AlphaMode::Straight,
+        })
+        .unwrap();
+        dds.data = vec![255, 0, 0, 255].repeat(4);
+        let img = image_dds::image_from_dds(&dds, 0).unwrap();
+        assert_eq!(img.dimensions(), (2, 2));
+        assert_eq!(img.get_pixel(0, 0).0, [255, 0, 0, 255]);
+    }
 }

@@ -157,6 +157,8 @@ pub fn exporter_args(src: &Path, dst: &Path, format: Format, settings: &Settings
     ];
     if settings.mipmaps {
         a.extend(["--mips", "--mip-filter", "box"].map(OsString::from));
+    } else {
+        a.push("--no-mips".into());
     }
     if settings.legacy_effects {
         a.extend(
@@ -432,6 +434,30 @@ mod tests {
                 "22",
                 "--serialized-effects-v1",
                 "1 22 0 50 1 1 1 0 2 0.5 0.5 0 1 1 0 1"
+            ]
+            .map(OsString::from)
+        );
+    }
+    #[test]
+    fn disabled_generation_and_effects_are_explicit() {
+        let s = Settings {
+            exporter: "nvtt_export.exe".into(),
+            output: "out".into(),
+            quality: Quality::Highest,
+            mipmaps: false,
+            legacy_effects: false,
+        };
+        assert_eq!(
+            exporter_args(Path::new("x.dds"), Path::new("out.dds"), Format::Bc7, &s),
+            [
+                "x.dds",
+                "--output",
+                "out.dds",
+                "--format",
+                "bc7",
+                "--quality",
+                "highest",
+                "--no-mips"
             ]
             .map(OsString::from)
         );
