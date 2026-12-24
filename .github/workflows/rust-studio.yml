@@ -28,22 +28,30 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dev libxkbcommon-dev libwayland-dev imagemagick
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dev libgl1-mesa-dri mesa-utils libxkbcommon-dev libwayland-dev imagemagick xdotool
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked --all-features
       - run: cargo +stable build --locked --bin easy-nvtt
       - run: python3 scripts/demo_assets.py demo-textures
       - name: Launch actual app and capture synthetic DDS demo
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          RUST_BACKTRACE: "1"
         run: |
           xvfb-run -a -s "-screen 0 1280x900x24" bash -eu -c '
+            unset WAYLAND_DISPLAY
+            glxinfo -B
             target/debug/easy-nvtt --demo demo-textures >app.log 2>&1 &
             app=$!
             trap "kill $app 2>/dev/null || true" EXIT
             sleep 7
-            kill -0 "$app"
-            import -window root -crop 1220x820+0+0 studio-demo.png
+            if ! kill -0 "$app"; then cat app.log; exit 1; fi
+            window=$(xdotool search --onlyvisible --name "EasyNVTT" | head -1)
+            import -window "$window" studio-demo.png
+            cat app.log
           '
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Studio-actual-UI
           path: |

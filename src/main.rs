@@ -560,8 +560,8 @@ fn display_preview(ui: &mut egui::Ui, p: &Result<egui::TextureHandle, String>) {
         }
     }
 }
-impl eframe::App for Studio {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+impl Studio {
+    fn draw(&mut self, ctx: &egui::Context) {
         self.poll(ctx);
         if self.receiver.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -698,6 +698,11 @@ impl eframe::App for Studio {
             });
     }
 }
+impl eframe::App for Studio {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.draw(ctx);
+    }
+}
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     let demo = args
@@ -739,6 +744,39 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn populated_workspace_renders_a_frame() {
+        let ctx = egui::Context::default();
+        let dir = std::env::temp_dir().join(format!("nvtt-ui-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("brick_albedo.dds");
+        let mut b = Vec::new();
+        b.extend(b"DDS ");
+        for v in [
+            124u32, 0x100f, 4, 4, 16, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0x41, 0, 32,
+            0xff0000, 0xff00, 0xff, 0xff000000, 0x1000, 0, 0, 0, 0,
+        ] {
+            b.extend(v.to_le_bytes());
+        }
+        b.extend([0, 0, 255, 255].repeat(16));
+        std::fs::write(&p, b).unwrap();
+        let mut app = Studio::default();
+        app.load(dir.clone(), &ctx);
+        assert!(
+            app.preview.as_ref().unwrap().src.is_ok(),
+            "preview could not decode legacy DDS"
+        );
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1220., 820.),
+            )),
+            ..Default::default()
+        };
+        let result = ctx.run(raw, |ctx| app.draw(ctx));
+        assert!(result.shapes.len() > 50);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn actual_dds_preview_decodes_color() {
         use image_dds::ddsfile::{D3D10ResourceDimension, Dds, DxgiFormat, NewDxgiParams};
