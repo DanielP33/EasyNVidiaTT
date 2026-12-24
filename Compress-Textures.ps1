@@ -69,6 +69,76 @@ function Resolve-Exporter {
     throw 'nvtt_export.exe was not found. Pass -ExporterPath with its full installed path.'
 }
 
+function Confirm-EncodedDds {
+    param([string]$Path, [string]$ExpectedFormat)
+
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $reader = [IO.BinaryReader]::new($stream)
+        $header = $reader.ReadBytes(148)
+        if ($header.Length -lt 128 -or
+            [Text.Encoding]::ASCII.GetString($header, 0, 4) -cne 'DDS ' -or
+            [BitConverter]::ToUInt32($header, 4) -ne 124 -or
+            [BitConverter]::ToUInt32($header, 76) -ne 32 -or
+            ([BitConverter]::ToUInt32($header, 80) -band 4) -eq 0) {
+            throw 'Exporter did not create a block-compressed DDS.'
+        }
+        $width = [decimal][BitConverter]::ToUInt32($header, 16)
+        $height = [decimal][BitConverter]::ToUInt32($header, 12)
+        $depth = [Math]::Max([decimal]1, [decimal][BitConverter]::ToUInt32($header, 24))
+        $mips = [Math]::Max([decimal]1, [decimal][BitConverter]::ToUInt32($header, 28))
+        if ($width -eq 0 -or $height -eq 0 -or $mips -gt 32) { throw 'Invalid DDS dimensions or mip count.' }
+        $layers = [decimal]1
+        $total = [decimal]128
+        $fourcc = [Text.Encoding]::ASCII.GetString($header, 84, 4)
+        if ($fourcc -ceq 'DX10') {
+            if ($header.Length -lt 148) { throw 'Truncated DDS DX10 header.' }
+            $total = [decimal]148
+            $dxgi = [BitConverter]::ToUInt32($header, 128)
+            $dimension = [BitConverter]::ToUInt32($header, 132)
+            $cube = ([BitConverter]::ToUInt32($header, 136) -band 4) -ne 0
+            $layers = [decimal][BitConverter]::ToUInt32($header, 140)
+            if ($layers -eq 0 -or
+                ($dimension -eq 2 -and ($height -ne 1 -or $depth -ne 1 -or $cube)) -or
+                ($dimension -eq 3 -and $depth -ne 1) -or
+                ($dimension -eq 4 -and ($layers -ne 1 -or $cube)) -or
+                $dimension -notin @(2,3,4)) { throw 'Invalid DDS resource dimensions.' }
+            if ($cube) { $layers *= 6 }
+            if ($dxgi -in @(79,80,81)) { $format = 'bc4' }
+            elseif ($dxgi -in @(82,83,84)) { $format = 'bc5' }
+            elseif ($dxgi -in @(97,98,99)) { $format = 'bc7' }
+            else { throw 'Unexpected DXGI compression format.' }
+        }
+        else {
+            $caps = [BitConverter]::ToUInt32($header,112)
+            if (($caps -band 0x200000) -eq 0) { $depth = 1 }
+            if (($caps -band 0x200) -ne 0) {
+                $layers = 0
+                foreach ($face in @(0x400,0x800,0x1000,0x2000,0x4000,0x8000)) {
+                    if (($caps -band $face) -ne 0) { $layers++ }
+                }
+                if ($layers -eq 0) { throw 'DDS cubemap has no faces.' }
+            }
+            if ($fourcc -cin @('ATI1','BC4U','BC4S')) { $format = 'bc4' }
+            elseif ($fourcc -cin @('ATI2','BC5U','BC5S')) { $format = 'bc5' }
+            else { throw 'Unexpected legacy DDS compression format.' }
+        }
+        if ($format -ne $ExpectedFormat) { throw "Exporter produced $format instead of $ExpectedFormat." }
+        $blockSize = if ($format -eq 'bc4') { 8 } else { 16 }
+        for ($mip = 0; $mip -lt $mips; $mip++) {
+            $total += [Math]::Ceiling($width / 4) * [Math]::Ceiling($height / 4) * $depth * $layers * $blockSize
+            if ($total -gt $stream.Length) { throw 'Truncated DDS output payload.' }
+            if ($width -eq 1 -and $height -eq 1 -and $depth -eq 1 -and $mip + 1 -lt $mips) {
+                throw 'Output declares too many mip levels.'
+            }
+            $width = [Math]::Max([decimal]1,[Math]::Floor($width/2))
+            $height = [Math]::Max([decimal]1,[Math]::Floor($height/2))
+            $depth = [Math]::Max([decimal]1,[Math]::Floor($depth/2))
+        }
+    }
+    finally { $stream.Dispose() }
+}
+
 if ($Help) {
     Show-Usage
     exit 0
@@ -158,6 +228,7 @@ try {
                 throw 'NVTT did not produce a non-empty output file.'
             }
 
+            Confirm-EncodedDds -Path $temporary -ExpectedFormat $format
             [IO.File]::Move($temporary, $output)
             $processed++
         }

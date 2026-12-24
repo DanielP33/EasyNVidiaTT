@@ -25,7 +25,7 @@ batch_compression.bat -InputDirectory "C:\textures" -OutputDirectory "C:\compres
 
 The exporter path above is an example; use your installed location. In PowerShell, prefix the batch file with `.\`. Run **batch_compression.bat -Help** to see command usage.
 
-Only DDS files directly inside the input directory are processed (not subdirectories). Choose a separate output directory. Output filenames are retained; existing destination files are skipped, not overwritten. New exports are staged in a temporary DDS file and moved to the final name only when the exporter returns success and the file is non-empty.
+Only DDS files directly inside the input directory are processed (not subdirectories). Choose a separate output directory. Output filenames are retained; existing destination files are skipped, not overwritten. New exports are staged in a temporary DDS file and moved to the final name only when the exporter returns success and its DDS header, requested block format and declared mip payload are structurally valid.
 
 ## Compression decisions
 
@@ -51,6 +51,6 @@ The old defaults (normal quality, mipmap generation, box mip filter, zcmp settin
 
 Exit status **0** means the run completed without detected errors, including intentionally skipped files. Exit **1** means an error occurred; exit **2** means required arguments are missing.
 
-First test with copies of a few representative textures in a disposable folder; inspect the resulting DDS files in the exporter or target application. A successful export and a non-empty output do not guarantee visually correct channels or compression quality. The utility does not overwrite your source files or validate rendered textures.
+First test with copies of a few representative textures in a disposable folder; inspect the resulting DDS files in the exporter or target application. A structurally valid DDS output does not guarantee visually correct channels or compression quality. The utility does not overwrite your source files or validate rendered textures.
 
 A no-dependency Windows smoke test can be run with **powershell.exe -NoProfile -File .\tests\Test-DryRun.ps1** (it requires PowerShell, not NVTT).
