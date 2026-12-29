@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/studio-hero.svg" alt="Texture Studio — Native Rust DDS batch pipeline" width="100%"></p>
+<p align="center"><img src="assets/studio-hero.svg" alt="Texture Studio - Native Rust DDS batch pipeline" width="100%"></p>
 
 # EasyNVTT · Texture Studio
 
