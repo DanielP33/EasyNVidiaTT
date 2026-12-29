@@ -11,9 +11,9 @@
 
 <p align="center"><img src="assets/studio-demo.png" alt="Texture Studio with a five-texture synthetic DDS queue and decoded brick preview" width="100%"></p>
 
-*Native egui interface with a generated DDS demo queue and decoded texture preview.*
+*DDS compression queue and texture preview.*
 
-## What makes it different
+## Features
 
 | Studio | What it does |
 |---|---|
