@@ -7,7 +7,7 @@
 [![Rust](https://img.shields.io/badge/Rust-native-97f13d?style=flat-square&logo=rust&labelColor=121a25)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/Windows-primary-5acbf6?style=flat-square&logo=windows&labelColor=121a25)](#quick-start)
 
-> **Development preview.** Native Rust workflow powered by NVIDIA Texture Tools Exporter. Actual GPU encoding compatibility has not yet been validated on hardware.
+> **Development preview.** Native Rust workflow powered by NVIDIA Texture Tools Exporter, available for Windows x64.
 
 <p align="center"><img src="assets/studio-demo.png" alt="Texture Studio with a five-texture synthetic DDS queue and decoded brick preview" width="100%"></p>
 
